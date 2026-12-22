@@ -37,6 +37,146 @@ jobs:
           echo '=== build_flags ==='
           grep -A8 'build_flags' platformio.ini
 
+      - name: Add SpongeBob visitor
+        run: |
+          python3 - <<'PY'
+          import base64, zlib
+          B64 = "eNpjYICAX9dt/tMCMyABWtmBbheMv28V+Wbh0ztQ/iHXvYTCYaD9gw+Qomaw2ePWdAKM8dmDT81gs2e4xM9A5lNa2iMpKQnGeXJyRGGYenLsgZkBA7j4yHZRYg8pfiInfkgNN3LTAbFxhCtuSE1vMHNw4aGQrgnle2LKAmLswQfuGOmCMTH24bOHECBkD7JdxITbgkxzkjC58TNqz8DbQwjgUk+qOSPJHhsNuf/ImJD4YLFntD832p8b7c+N2jPanxvtz43250b7c6P9udH+3Kg9o/250f7c0OrPAQD9Pqdx"
+          raw = zlib.decompress(base64.b64decode(B64))
+          W, H = 26, 34
+          n = W * H * 4
+          frames = [raw[i*n:(i+1)*n] for i in range(2)]
+          out = ['#ifndef PIXAQ_SPONGEBOB_ART_H', '#define PIXAQ_SPONGEBOB_ART_H', '#include "fish_art.h"',
+                 'static const int SPONGEBOB_W = 26, SPONGEBOB_H = 34, SPONGEBOB_FRAMES = 2;',
+                 'static const RGBA8 SPONGEBOB_ART[2][%d] PROGMEM = {' % (W * H)]
+          for fr in frames:
+              out.append('  {')
+              px = [tuple(fr[i:i+4]) for i in range(0, len(fr), 4)]
+              for i in range(0, len(px), 8):
+                  out.append('  ' + ', '.join('{%3d,%3d,%3d,%3d}' % c for c in px[i:i+8]) + ',')
+              out.append('  },')
+          out.append('};')
+          out.append('#endif // PIXAQ_SPONGEBOB_ART_H')
+          open('firmware_src/spongebob_art.h', 'w').write('\n'.join(out) + '\n')
+          print('spongebob_art.h written')
+          PY
+          python3 - <<'PY'
+          #!/usr/bin/env python3
+          # 把海绵宝宝(SPONGEBOB)接入赛博鱼缸源码的补丁脚本
+          # 对 firmware_src 目录里的 visitors.cpp / .ino / visitors.h 打补丁（幂等）
+          import os, sys
+
+          DIR = 'firmware_src'
+
+          def patch(fn, edits):
+              p = os.path.join(DIR, fn)
+              s = open(p, encoding='utf-8').read()
+              changed = 0
+              for old, new in edits:
+                  if new in s:
+                      continue                      # 已经打过
+                  if old not in s:
+                      print('ANCHOR MISSING in', fn, ':', old[:60].replace('\n', '\\n'))
+                      sys.exit(1)
+                  s = s.replace(old, new, 1)
+                  changed += 1
+              if changed:
+                  open(p, 'w', encoding='utf-8').write(s)
+              print(fn, 'patched', changed, 'edits')
+
+          # ---------------- visitors.cpp ----------------
+          patch('visitors.cpp', [
+              ('#include "visitor_art.h"\n',
+               '#include "visitor_art.h"\n#include "spongebob_art.h"\n'),
+
+              ('enum : uint8_t { VK_NONE = 0, VK_SEAHORSE, VK_OCTOPUS, VK_JELLY };',
+               'enum : uint8_t { VK_NONE = 0, VK_SEAHORSE, VK_OCTOPUS, VK_JELLY, VK_SPONGE };'),
+
+              ('static inline int kindW(uint8_t k) {\n'
+               '  return k == VK_OCTOPUS ? OCTOPUS_W : k == VK_JELLY ? JELLY_W : SEAHORSE_W;\n'
+               '}\n'
+               'static inline int kindH(uint8_t k) {\n'
+               '  return k == VK_OCTOPUS ? OCTOPUS_H : k == VK_JELLY ? JELLY_H : SEAHORSE_H;\n'
+               '}',
+               'static inline int kindW(uint8_t k) {\n'
+               '  return k == VK_OCTOPUS ? OCTOPUS_W : k == VK_JELLY ? JELLY_W\n'
+               '       : k == VK_SPONGE ? SPONGEBOB_W : SEAHORSE_W;\n'
+               '}\n'
+               'static inline int kindH(uint8_t k) {\n'
+               '  return k == VK_OCTOPUS ? OCTOPUS_H : k == VK_JELLY ? JELLY_H\n'
+               '       : k == VK_SPONGE ? SPONGEBOB_H : SEAHORSE_H;\n'
+               '}'),
+
+              ('kind = r < 0.40f ? VK_OCTOPUS : r < 0.75f ? VK_SEAHORSE : VK_JELLY;',
+               'kind = r < 0.35f ? VK_OCTOPUS : r < 0.65f ? VK_SEAHORSE : r < 0.87f ? VK_JELLY : VK_SPONGE;'),
+
+              ('  gV.baseY = kind == VK_OCTOPUS ? rndf(96.0f, 152.0f)\n'
+               '           : kind == VK_JELLY  ? rndf(150.0f, 174.0f)\n'
+               '           : rndf(116.0f, 148.0f);',
+               '  gV.baseY = kind == VK_OCTOPUS ? rndf(96.0f, 152.0f)\n'
+               '           : kind == VK_JELLY  ? rndf(150.0f, 174.0f)\n'
+               '           : kind == VK_SPONGE ? rndf(104.0f, 144.0f)\n'
+               '           : rndf(116.0f, 148.0f);'),
+
+              ('  gV.speed = kind == VK_OCTOPUS ? rndf(7.0f, 9.5f)\n'
+               '           : kind == VK_JELLY  ? rndf(3.2f, 4.6f)\n'
+               '           : rndf(4.5f, 6.0f);',
+               '  gV.speed = kind == VK_OCTOPUS ? rndf(7.0f, 9.5f)\n'
+               '           : kind == VK_JELLY  ? rndf(3.2f, 4.6f)\n'
+               '           : kind == VK_SPONGE ? rndf(5.5f, 7.0f)\n'
+               '           : rndf(4.5f, 6.0f);'),
+
+              ('  gV.bob = kind == VK_OCTOPUS ? 5.0f : kind == VK_JELLY ? 2.2f : 7.0f;',
+               '  gV.bob = kind == VK_OCTOPUS ? 5.0f : kind == VK_JELLY ? 2.2f\n'
+               '         : kind == VK_SPONGE ? 8.0f : 7.0f;'),
+
+              ('  return gV.kind == VK_OCTOPUS ? "octopus"\n'
+               '       : gV.kind == VK_SEAHORSE ? "seahorse"\n'
+               '       : gV.kind == VK_JELLY ? "jellyfish" : "-";',
+               '  return gV.kind == VK_OCTOPUS ? "octopus"\n'
+               '       : gV.kind == VK_SEAHORSE ? "seahorse"\n'
+               '       : gV.kind == VK_JELLY ? "jellyfish"\n'
+               '       : gV.kind == VK_SPONGE ? "spongebob" : "-";'),
+
+              ('  if (gV.kind == VK_SEAHORSE) {\n'
+               '    fr = ((int)(gV.clock * 7.0f)) & 1;\n'
+               '  } else {\n'
+               '    fr = ((int)(gV.clock * (gV.jet > 0.0f ? 5.0f : 2.0f))) & 1;\n'
+               '  }\n',
+               '  if (gV.kind == VK_SEAHORSE) {\n'
+               '    fr = ((int)(gV.clock * 7.0f)) & 1;\n'
+               '  } else if (gV.kind == VK_SPONGE) {\n'
+               '    // 每 3.2 秒眨一次眼（第 2 帧是闭眼）\n'
+               '    fr = (fmodf(gV.clock, 3.2f) < 0.22f) ? 1 : 0;\n'
+               '  } else {\n'
+               '    fr = ((int)(gV.clock * (gV.jet > 0.0f ? 5.0f : 2.0f))) & 1;\n'
+               '  }\n'),
+
+              ('  const RGBA8* spr = (gV.kind == VK_OCTOPUS) ? OCTOPUS_ART[fr] : SEAHORSE_ART[fr];',
+               '  const RGBA8* spr = (gV.kind == VK_OCTOPUS) ? OCTOPUS_ART[fr]\n'
+               '                   : (gV.kind == VK_SPONGE) ? SPONGEBOB_ART[fr]\n'
+               '                   : SEAHORSE_ART[fr];'),
+          ])
+
+          # ---------------- .ino ----------------
+          patch('Aquarium_Espresso_C3.ino', [
+              (' VIS JEL    the jellyfish\n',
+               ' VIS JEL    the jellyfish\n VIS SPO    spongebob\n'),
+
+              ('    else if (n >= 2 && (!strcasecmp(tok[1], "SEA") || !strcasecmp(tok[1], "SEAHORSE"))) visitorsSummon(1);\n',
+               '    else if (n >= 2 && (!strcasecmp(tok[1], "SEA") || !strcasecmp(tok[1], "SEAHORSE"))) visitorsSummon(1);\n'
+               '    else if (n >= 2 && (!strcasecmp(tok[1], "SPO") || !strcasecmp(tok[1], "SPONGE")\n'
+               '                        || !strcasecmp(tok[1], "SPONGEBOB"))) visitorsSummon(4);\n'),
+          ])
+
+          # ---------------- visitors.h ----------------
+          patch('visitors.h', [
+              ('// away, 0 picks at random, 1 is the seahorse, 2 the octopus, 3 the jellyfish.',
+               '// away, 0 picks at random, 1 is the seahorse, 2 the octopus, 3 the jellyfish,\n// 4 the spongebob.'),
+          ])
+          print('done')
+          PY
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -74,5 +214,5 @@ jobs:
           git checkout -B firmware
           cp /tmp/merged.bin merged.bin
           git add -f merged.bin
-          git commit -m "built merged.bin" || true
+          git commit -m "built merged.bin (spongebob)" || true
           git push -f origin firmware
