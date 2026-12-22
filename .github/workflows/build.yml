@@ -1,0 +1,78 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch source and apply user pin config
+        run: |
+          git clone --depth 1 https://github.com/baggioyfan/cyber-aquarium-c3.git /tmp/src
+          mkdir -p firmware_src
+          cp -r /tmp/src/Aquarium_Espresso_C3/. firmware_src/
+          cp /tmp/src/platformio.ini ./platformio.ini
+          python3 - <<'PY'
+          p = open('platformio.ini').read()
+          p = p.replace('src_dir = Aquarium_Espresso_C3', 'src_dir = firmware_src')
+          p = p.replace('-DPIN_TFT_SCLK=6', '-DPIN_TFT_SCLK=4')
+          p = p.replace('-DPIN_TFT_MOSI=7', '-DPIN_TFT_MOSI=6')
+          p = p.replace('-DPIN_TFT_DC=4', '-DPIN_TFT_DC=1')
+          p = p.replace('-DPIN_TFT_CS=5', '-DPIN_TFT_CS=7')
+          p = p.replace('-DARDUINO_USB_MODE=1', '-DPIN_TFT_RST=3\n  -DARDUINO_USB_MODE=1')
+          open('platformio.ini','w').write(p)
+          h = open('firmware_src/lgfx_setup.h').read()
+          h = h.replace('#define PIN_TFT_RST  -1', '#ifndef PIN_TFT_RST\n#define PIN_TFT_RST  -1\n#endif')
+          h = h.replace('#define PIN_TFT_BLK  -1', '#ifndef PIN_TFT_BLK\n#define PIN_TFT_BLK  -1\n#endif')
+          open('firmware_src/lgfx_setup.h','w').write(h)
+          PY
+          echo '=== build_flags ==='
+          grep -A8 'build_flags' platformio.ini
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+
+      - name: Build
+        run: pio run -e esp32c3
+
+      - name: Merge into single flash image
+        working-directory: .pio/build/esp32c3
+        run: |
+          python -m pip install 'esptool>=4,<5'
+          python -m esptool --chip esp32c3 merge_bin \
+            -o merged.bin --flash_mode dio --flash_freq 80m --flash_size 4MB \
+            0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware.bin
+          ls -l merged.bin
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aquarium-c3-firmware
+          path: |
+            .pio/build/esp32c3/merged.bin
+            .pio/build/esp32c3/firmware.bin
+          if-no-files-found: error
+
+      - name: Commit merged.bin to firmware branch
+        run: |
+          cp .pio/build/esp32c3/merged.bin /tmp/merged.bin
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git fetch origin firmware || true
+          git checkout -B firmware
+          cp /tmp/merged.bin merged.bin
+          git add -f merged.bin
+          git commit -m "built merged.bin" || true
+          git push -f origin firmware
