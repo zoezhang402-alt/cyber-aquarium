@@ -492,3 +492,7 @@ jobs:
           git add -f merged.bin
           git commit -m "built merged.bin (spongebob)" || true
           git push -f origin firmware
+
+          git add -f merged.bin
+          git commit -m "built merged.bin (spongebob)" || true
+          git push -f origin firmware
